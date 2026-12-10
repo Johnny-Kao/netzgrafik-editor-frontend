@@ -76,6 +76,39 @@ describe("TrainrunSectionService", () => {
     expect(trainrunSections.length).toBe(8);
   });
 
+  it("returns current trainrun membership in store order without sharing the result array", () => {
+    dataService.loadNetzgrafikDto(NetzgrafikUnitTesting.getUnitTestNetzgrafik());
+    const section = trainrunSections[0];
+    const original = section.getTrainrun();
+    const target = trainrunSections
+      .find((s) => s.getTrainrunId() !== original.getId())
+      .getTrainrun();
+    const oldMembers = trainrunSectionService.getAllTrainrunSectionsForTrainrun(original.getId());
+    const targetMembers = trainrunSectionService.getAllTrainrunSectionsForTrainrun(target.getId());
+
+    section.setTrainrun(target);
+    expect(section.getDto().trainrunId).toBe(target.getId());
+    expect(trainrunSectionService.getAllTrainrunSectionsForTrainrun(original.getId())).toEqual(
+      oldMembers.filter((s) => s !== section),
+    );
+    expect(trainrunSectionService.getAllTrainrunSectionsForTrainrun(target.getId())).toEqual([
+      section,
+      ...targetMembers,
+    ]);
+    expect(oldMembers).toContain(section);
+    const result = trainrunSectionService.getAllTrainrunSectionsForTrainrun(target.getId());
+    result.pop();
+    expect(trainrunSectionService.getAllTrainrunSectionsForTrainrun(target.getId())).toEqual([
+      section,
+      ...targetMembers,
+    ]);
+
+    section.setTrainrun(original);
+    expect(trainrunSectionService.getAllTrainrunSectionsForTrainrun(original.getId())).toEqual(
+      oldMembers,
+    );
+  });
+
   it("TrainrunSectionService.updateTrainrunSectionNumberOfStops", () => {
     dataService.loadNetzgrafikDto(NetzgrafikUnitTesting.getUnitTestNetzgrafik());
     const ts = trainrunSectionService.getTrainrunSectionFromId(1);
