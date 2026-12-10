@@ -221,6 +221,41 @@ describe("Editor-DataView", () => {
     );
   });
 
+  it("reuses the selected trainrun connections when creating section view keys", () => {
+    dataService.loadNetzgrafikDto(NetzgrafikUnitTesting.getUnitTestNetzgrafik());
+    const sections = trainrunSectionService.getTrainrunSections();
+    const selected = sections[0].getTrainrun();
+    trainrunService.setTrainrunAsSelected(selected.getId(), false);
+    const expected = sections.map(
+      (section) => new TrainrunSectionViewObject(editorView, section).key,
+    );
+    const lookup = spyOn(editorView, "getConnectedTrainrunIds").and.callThrough();
+    const connected = editorView.getConnectedTrainrunIds(selected);
+    lookup.calls.reset();
+    const objects = editorView.trainrunSectionsView.createViewTrainrunSectionDataObjects(
+      editorView,
+      sections,
+      selected,
+      connected,
+    );
+    expect(objects.map((object) => object.key)).toEqual(expected);
+    expect(lookup).not.toHaveBeenCalled();
+    const next = sections
+      .find((section) => section.getTrainrunId() !== selected.getId())
+      .getTrainrun();
+    trainrunService.setTrainrunAsSelected(next.getId(), false);
+    const nextExpected = sections.map(
+      (section) => new TrainrunSectionViewObject(editorView, section).key,
+    );
+    lookup.calls.reset();
+    const nextObjects = editorView.trainrunSectionsView.createViewTrainrunSectionDataObjects(
+      editorView,
+      sections,
+    );
+    expect(nextObjects.map((object) => object.key)).toEqual(nextExpected);
+    expect(lookup).toHaveBeenCalledTimes(1);
+  });
+
   it("TransitionViewObject - 001", () => {
     dataService.loadNetzgrafikDto(NetzgrafikUnitTesting.getUnitTestNetzgrafik());
     const trans = nodeService.getNodeFromId(1).getTransitions()[0];

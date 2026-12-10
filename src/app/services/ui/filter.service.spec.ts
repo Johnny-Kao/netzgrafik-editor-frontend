@@ -74,6 +74,61 @@ describe("FilterService", () => {
     filterService.filter.subscribe(() => (gotFilterChangedSignal = true));
   });
 
+  it("reads current symmetry without a retained index", () => {
+    dataService.loadNetzgrafikDto(NetzgrafikUnitTesting.getUnitTestNetzgrafik());
+    filterService.resetFilterSymmetry();
+    filterService.disableFilterSymmetry(false);
+    const section = trainrunSections[0];
+    const trainrun = section.getTrainrun();
+    const members = trainrunSectionService.getAllTrainrunSectionsForTrainrun(trainrun.getId());
+    members.forEach((s) => {
+      s.setSourceSymmetry(true);
+      s.setTargetSymmetry(true);
+    });
+    expect(filterService.filterTrainrun(trainrun)).toBeTrue();
+    section.setSourceSymmetry(false);
+    expect(filterService.filterTrainrun(trainrun)).toBeFalse();
+    section.setSourceSymmetry(true);
+    expect(filterService.filterTrainrun(trainrun)).toBeTrue();
+  });
+
+  it("scopes the batch to synchronous rendering and refreshes after an exception", () => {
+    dataService.loadNetzgrafikDto(NetzgrafikUnitTesting.getUnitTestNetzgrafik());
+    filterService.resetFilterSymmetry();
+    filterService.disableFilterSymmetry(false);
+    const section = trainrunSections[0];
+    const trainrun = section.getTrainrun();
+    trainrunSectionService.getAllTrainrunSectionsForTrainrun(trainrun.getId()).forEach((s) => {
+      s.setSourceSymmetry(true);
+      s.setTargetSymmetry(true);
+    });
+    const read = () => filterService.filterTrainrun(trainrun);
+    const lookup = spyOn(dataService, "getTrainrunSections").and.callThrough();
+    expect(
+      filterService.withTrainrunFilterBatch(() => [
+        read(),
+        read(),
+        filterService.withTrainrunFilterBatch(read),
+        read(),
+      ]),
+    ).toEqual([true, true, true, true]);
+    expect(lookup).toHaveBeenCalledTimes(2);
+    lookup.calls.reset();
+    expect(filterService.withTrainrunFilterBatch(() => [read(), read()])).toEqual([true, true]);
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(() =>
+      filterService.withTrainrunFilterBatch(() => {
+        expect(read()).toBeTrue();
+        throw new Error("render failed");
+      }),
+    ).toThrowError("render failed");
+    section.setSourceSymmetry(false);
+    expect(read()).toBeFalse();
+    expect(filterService.withTrainrunFilterBatch(read)).toBeFalse();
+    section.setSourceSymmetry(true);
+    expect(filterService.withTrainrunFilterBatch(read)).toBeTrue();
+  });
+
   it("Filter default all off", () => {
     dataService.loadNetzgrafikDto(NetzgrafikUnitTesting.getUnitTestNetzgrafik());
     expect(nodes.length).toBe(5);
@@ -88,7 +143,7 @@ describe("FilterService", () => {
   it("skips section lookups when both or neither symmetry classes are visible", () => {
     dataService.loadNetzgrafikDto(NetzgrafikUnitTesting.getUnitTestNetzgrafik());
     const trains = trainrunService.getTrainruns();
-    const lookup = spyOn(dataService, "getTrainrunSectionsByTrainrunId").and.callThrough();
+    const lookup = spyOn(dataService, "getTrainrunSections").and.callThrough();
     trains.forEach((train) => expect(filterService.filterTrainrun(train)).toBeTrue());
     expect(lookup).not.toHaveBeenCalled();
 
@@ -104,7 +159,7 @@ describe("FilterService", () => {
     const train = trainrunService.getTrainruns()[0];
     filterService.disableFilterTrainrunCategory(train.getTrainrunCategory());
     filterService.disableFilterSymmetry(false);
-    const lookup = spyOn(dataService, "getTrainrunSectionsByTrainrunId").and.callThrough();
+    const lookup = spyOn(dataService, "getTrainrunSections").and.callThrough();
     expect(filterService.filterTrainrun(train)).toBeFalse();
     expect(lookup).not.toHaveBeenCalled();
   });
