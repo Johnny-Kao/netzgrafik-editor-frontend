@@ -1083,17 +1083,32 @@ export class NodeService implements OnDestroy {
     if (trainrun === undefined) {
       return;
     }
-    // source node
-    if (this.isConditionToAddTransitionFullfilled(sourceNode, trainrunSection)) {
-      this.addTransition(sourceNode, trainrun);
-    }
-
-    // target node
-    if (this.isConditionToAddTransitionFullfilled(targetNode, trainrunSection)) {
-      this.addTransition(targetNode, trainrun);
-    }
+    this.repairMissingTransitionsAtNodes(sourceNode, targetNode, trainrun, trainrunSection);
     if (enforceUpdate) {
       this.transitionsUpdated();
+    }
+  }
+
+  repairMissingTransitionsAtNodes(
+    sourceNode: Node,
+    targetNode: Node,
+    trainrun: Trainrun,
+    section?: TrainrunSection,
+  ) {
+    // A section-local repair uses its existing eligibility rule.
+    // A trainrun-wide repair preserves the number of attempts determined before pairing.
+    const attempts = section
+      ? 1
+      : Number(sourceNode.getFreePortsForTrainrun(trainrun.getId()).length > 1) +
+        Number(targetNode.getFreePortsForTrainrun(trainrun.getId()).length > 1);
+    if (attempts === 0) return;
+    const nodes = [sourceNode, targetNode];
+    for (let i = 0; i < attempts; i++) {
+      for (const node of nodes) {
+        if (!section || this.isConditionToAddTransitionFullfilled(node, section)) {
+          this.addTransition(node, trainrun);
+        }
+      }
     }
   }
 
