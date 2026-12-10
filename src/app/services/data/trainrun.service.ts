@@ -390,14 +390,14 @@ export class TrainrunService {
     const trainrunSection2 = port2.getTrainrunSection();
     const newTrainrun = this.duplicateTrainrun(trainrunSection2.getTrainrunId(), "-2");
 
-    this.trainrunSectionService.updateTrainrunReference(trainrunSection2, newTrainrun);
+    trainrunSection2.setTrainrun(newTrainrun);
     const iterator = this.getIterator(node, trainrunSection2);
     for (const pair of iterator) {
       const trans = pair.node.getTransition(pair.trainrunSection.getId());
       if (trans) {
         trans.setTrainrun(newTrainrun);
       }
-      this.trainrunSectionService.updateTrainrunReference(pair.trainrunSection, newTrainrun);
+      pair.trainrunSection.setTrainrun(newTrainrun);
     }
 
     this.nodeService.checkAndFixMissingTransitions(
@@ -451,14 +451,14 @@ export class TrainrunService {
 
     // update trainrun references (trainrunSections and transitions)
     const trainrunSection = port2.getTrainrunSection();
-    this.trainrunSectionService.updateTrainrunReference(trainrunSection, trainrun1);
+    trainrunSection.setTrainrun(trainrun1);
     const iterator = this.getIterator(node, trainrunSection);
     for (const pair of iterator) {
       const trans = pair.node.getTransition(pair.trainrunSection.getId());
       if (trans) {
         trans.setTrainrun(trainrun1);
       }
-      this.trainrunSectionService.updateTrainrunReference(pair.trainrunSection, trainrun1);
+      pair.trainrunSection.setTrainrun(trainrun1);
       pair.trainrunSection.shiftAllTimes(
         frequencyOffset,
         node.getId() === port2.getTrainrunSection().getSourceNodeId(),
@@ -513,9 +513,7 @@ export class TrainrunService {
     // trainrun1, which will "survive".
     this.trainrunSectionService
       .getAllTrainrunSectionsForTrainrun(trainrun2.getId())
-      .forEach((ts: TrainrunSection) =>
-        this.trainrunSectionService.updateTrainrunReference(ts, trainrun1),
-      );
+      .forEach((ts: TrainrunSection) => ts.setTrainrun(trainrun1));
 
     // select
     trainrun1.select();
