@@ -1,4 +1,5 @@
 import {TrainrunSection} from "../../../models/trainrunsection.model";
+import {Trainrun} from "../../../models/trainrun.model";
 import {TrainrunSectionText} from "../../../data-structures/technical.data.structures";
 import {EditorView} from "./editor.view";
 import {TrainrunSectionsView} from "./trainrunsections.view";
@@ -9,17 +10,26 @@ export class TrainrunSectionViewObject {
   constructor(
     editorView: EditorView,
     readonly trainrunSection: TrainrunSection,
+    selectedTrainrun?: Trainrun,
+    connectedTrainIds?: number[],
   ) {
-    this.key = TrainrunSectionViewObject.generateKey(editorView, trainrunSection);
+    this.key = TrainrunSectionViewObject.generateKey(
+      editorView,
+      trainrunSection,
+      selectedTrainrun,
+      connectedTrainIds,
+    );
   }
 
-  static generateKey(editorView: EditorView, d: TrainrunSection): string {
-    const selectedTrainrun = editorView.getSelectedTrainrun();
-    let connectedTrainIds: number[] = [];
-    if (selectedTrainrun !== null) {
-      connectedTrainIds = editorView.getConnectedTrainrunIds(selectedTrainrun);
-    }
-
+  /** Generates a view key using the selection and connections from the current rendering pass. */
+  static generateKey(
+    editorView: EditorView,
+    d: TrainrunSection,
+    selectedTrainrun = editorView.getSelectedTrainrun(),
+    connectedTrainIds = selectedTrainrun === null
+      ? []
+      : editorView.getConnectedTrainrunIds(selectedTrainrun),
+  ): string {
     const isNonStopAtSource = d.getSourceNode().isNonStop(d);
     const isNonStopAtTarget = d.getTargetNode().isNonStop(d);
     const isMuted = TrainrunSectionsView.isMuted(d, selectedTrainrun, connectedTrainIds);

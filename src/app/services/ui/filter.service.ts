@@ -35,6 +35,7 @@ export class FilterService implements OnDestroy {
   private activeFilterSetting: FilterSetting = null;
   private destroyed = new Subject<void>();
   private dataService: DataService;
+  private symmetryBatch: Set<number> | null | undefined;
 
   readonly operation = new EventEmitter<Operation>();
 
@@ -410,11 +411,43 @@ export class FilterService implements OnDestroy {
       return true;
     }
 
-    const trainrunSections = this.dataService.getTrainrunSectionsByTrainrunId(trainrun.getId());
-    const hasAsymmetricalSection = trainrunSections.some(
-      (trainrunSection: TrainrunSection) => !trainrunSection.isSymmetric(),
-    );
+    const hasAsymmetricalSection = this.hasAsymmetricalSection(trainrun.getId());
     return symmetry.includes(!hasAsymmetricalSection);
+  }
+
+  /**
+   * Runs a synchronous rendering batch whose trainrun membership and symmetry
+   * remain unchanged. The temporary lookup is discarded even if rendering throws.
+   */
+  withTrainrunFilterBatch<T>(render: () => T): T {
+    const previous = this.symmetryBatch;
+    this.symmetryBatch = null;
+    try {
+      return render();
+    } finally {
+      this.symmetryBatch = previous;
+    }
+  }
+
+  private hasAsymmetricalSection(trainrunId: number): boolean {
+    if (this.symmetryBatch !== undefined) {
+      if (this.symmetryBatch === null) {
+        const asymmetricTrainruns = new Set<number>();
+        for (const section of this.dataService.getTrainrunSections()) {
+          if (!section.isSymmetric()) {
+            asymmetricTrainruns.add(section.getTrainrunId());
+          }
+        }
+        this.symmetryBatch = asymmetricTrainruns;
+      }
+      return this.symmetryBatch.has(trainrunId);
+    }
+    for (const section of this.dataService.getTrainrunSections()) {
+      if (section.getTrainrunId() === trainrunId && !section.isSymmetric()) {
+        return true;
+      }
+    }
+    return false;
   }
 
   filterNote(note: Note): boolean {

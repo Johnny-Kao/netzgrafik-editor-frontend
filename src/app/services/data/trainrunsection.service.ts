@@ -1,4 +1,4 @@
-import {TrainrunSection, _TRAINRUN_UPDATE_TOKEN} from "../../models/trainrunsection.model";
+import {TrainrunSection} from "../../models/trainrunsection.model";
 import {
   NodeDto,
   TrainrunCategoryHaltezeit,
@@ -46,8 +46,6 @@ export class TrainrunSectionService implements OnDestroy {
   trainrunSectionsStore: {trainrunSections: TrainrunSection[]} = {
     trainrunSections: [],
   }; // store the data in memory
-  // Secondary lookup index: keep in sync with store updates (load/rebuild, add/insert, delete).
-  private sectionLookupByTrainrunId = new Map<number, TrainrunSection[]>();
 
   readonly operation = new EventEmitter<Operation>();
 
@@ -136,37 +134,13 @@ export class TrainrunSectionService implements OnDestroy {
     this.destroyed.complete();
   }
 
-  private rebuildSectionIndex() {
-    this.sectionLookupByTrainrunId.clear();
-    for (const section of this.trainrunSectionsStore.trainrunSections) {
-      this.addSectionToIndex(section);
-    }
+  private addSection(section: TrainrunSection) {
+    this.trainrunSectionsStore.trainrunSections.push(section);
   }
 
-  private addSectionToIndex(section: TrainrunSection) {
-    const trainrunId = section.getTrainrunId();
-    if (!this.sectionLookupByTrainrunId.has(trainrunId)) {
-      this.sectionLookupByTrainrunId.set(trainrunId, []);
-    }
-    this.sectionLookupByTrainrunId.get(trainrunId)!.push(section);
-  }
-
-  private addSection(trainrunSection: TrainrunSection) {
-    this.trainrunSectionsStore.trainrunSections.push(trainrunSection);
-    this.addSectionToIndex(trainrunSection);
-  }
-
-  private removeSection(trainrunSection: TrainrunSection) {
+  private removeSection(section: TrainrunSection) {
     this.trainrunSectionsStore.trainrunSections =
-      this.trainrunSectionsStore.trainrunSections.filter(
-        (e) => e.getId() !== trainrunSection.getId(),
-      );
-    this.rebuildSectionIndex();
-  }
-
-  updateTrainrunReference(trainrunSection: TrainrunSection, newTrainrun: Trainrun) {
-    trainrunSection.setTrainrun(newTrainrun, _TRAINRUN_UPDATE_TOKEN);
-    this.rebuildSectionIndex();
+      this.trainrunSectionsStore.trainrunSections.filter((s) => s.getId() !== section.getId());
   }
 
   propagateTimesForNewTrainrunSection(trainrunSection: TrainrunSection) {
@@ -264,7 +238,6 @@ export class TrainrunSectionService implements OnDestroy {
     this.trainrunSectionsStore.trainrunSections = trainrunSections.map(
       (trainrunSectionDto) => new TrainrunSection(trainrunSectionDto),
     );
-    this.rebuildSectionIndex();
 
     this.trainrunSectionsStore.trainrunSections.forEach((trainrunSection) => {
       TrainrunSectionValidator.validateOneSection(trainrunSection);
@@ -331,8 +304,7 @@ export class TrainrunSectionService implements OnDestroy {
       ),
     );
     this.trainrunSectionsStore.trainrunSections.forEach((trainrunSection) =>
-      this.updateTrainrunReference(
-        trainrunSection,
+      trainrunSection.setTrainrun(
         this.trainrunService.getTrainrunFromId(trainrunSection.getTrainrunId()),
       ),
     );
@@ -643,7 +615,7 @@ export class TrainrunSectionService implements OnDestroy {
     const trainrunSection: TrainrunSection = new TrainrunSection();
     const initialTrainrunsLength = this.trainrunService.trainrunsStore.trainruns.length;
 
-    this.updateTrainrunReference(trainrunSection, this.trainrunService.getSelectedOrNewTrainrun());
+    trainrunSection.setTrainrun(this.trainrunService.getSelectedOrNewTrainrun());
 
     if (retrieveTravelTimeFromEdge) {
       const travelTime = this.retrieveTravelTime(
@@ -859,12 +831,11 @@ export class TrainrunSectionService implements OnDestroy {
     return this.trainrunSectionsStore.trainrunSections;
   }
 
+  /** Returns a fresh array of matching sections in store order. */
   getAllTrainrunSectionsForTrainrun(trainrunID: number): TrainrunSection[] {
-    const trainrunSections = this.sectionLookupByTrainrunId.get(trainrunID);
-    if (trainrunSections === undefined) {
-      return [];
-    }
-    return [...trainrunSections];
+    return this.trainrunSectionsStore.trainrunSections.filter(
+      (s) => s.getTrainrunId() === trainrunID,
+    );
   }
 
   deleteAllTrainrunSectionsOfTrainrun(trainrunId: number) {
@@ -1177,10 +1148,7 @@ export class TrainrunSectionService implements OnDestroy {
     newTrainrunId: number,
   ): TrainrunSection {
     const trainrunSection: TrainrunSection = new TrainrunSection();
-    this.updateTrainrunReference(
-      trainrunSection,
-      this.trainrunService.getTrainrunFromId(newTrainrunId),
-    );
+    trainrunSection.setTrainrun(this.trainrunService.getTrainrunFromId(newTrainrunId));
     trainrunSection.setTravelTimeDto(
       JSON.parse(JSON.stringify(existingTrainrunSection.getTravelTimeDto())),
     );
@@ -1398,7 +1366,7 @@ export class TrainrunSectionService implements OnDestroy {
       ...trainrunSection,
       id: undefined,
     });
-    this.updateTrainrunReference(newTrainrunSection, trainrun);
+    newTrainrunSection.setTrainrun(trainrun);
 
     const sourceNodeId = nodeMap.get(trainrunSection.sourceNodeId);
     const sourceNode = this.nodeService.getNodeFromId(sourceNodeId);

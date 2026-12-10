@@ -534,24 +534,32 @@ export class EditorMainViewComponent implements AfterViewInit, OnDestroy {
 
   private subscribeViewToServices() {
     this.nodeService.nodes.pipe(takeUntil(this.destroyed)).subscribe((updatedNodes) => {
-      this.editorView.nodesView.displayNodes(updatedNodes);
+      this.filterService.withTrainrunFilterBatch(() => {
+        this.editorView.nodesView.displayNodes(updatedNodes);
+      });
       this.editorView.postDisplayRendering();
     });
 
     this.nodeService.transitions.pipe(takeUntil(this.destroyed)).subscribe((updatedTransitions) => {
-      this.editorView.transitionsView.displayTransitions(updatedTransitions);
+      this.filterService.withTrainrunFilterBatch(() => {
+        this.editorView.transitionsView.displayTransitions(updatedTransitions);
+      });
       this.editorView.postDisplayRendering();
     });
 
     this.nodeService.connections.pipe(takeUntil(this.destroyed)).subscribe((updatedConnections) => {
-      this.editorView.connectionsView.displayConnections(updatedConnections);
+      this.filterService.withTrainrunFilterBatch(() => {
+        this.editorView.connectionsView.displayConnections(updatedConnections);
+      });
       this.editorView.postDisplayRendering();
     });
 
     this.trainrunSectionService.trainrunSections
       .pipe(takeUntil(this.destroyed))
       .subscribe((updatedTrainrunSections) => {
-        this.editorView.trainrunSectionsView.displayTrainrunSection(updatedTrainrunSections);
+        this.filterService.withTrainrunFilterBatch(() => {
+          this.editorView.trainrunSectionsView.displayTrainrunSection(updatedTrainrunSections);
+        });
         this.editorView.postDisplayRendering();
       });
 

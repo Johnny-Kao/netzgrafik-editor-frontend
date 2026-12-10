@@ -1818,13 +1818,20 @@ export class TrainrunSectionsView {
     return this.editorView.filterTrainrunsection(trainrunSection);
   }
 
+  /** Creates view objects using a shared selection and connected trainrun list for this pass. */
   createViewTrainrunSectionDataObjects(
     editorView: EditorView,
     inputTrainrunSections: TrainrunSection[],
+    selectedTrainrun = editorView.getSelectedTrainrun(),
+    connectedTrainIds = selectedTrainrun === null
+      ? []
+      : editorView.getConnectedTrainrunIds(selectedTrainrun),
   ): TrainrunSectionViewObject[] {
     const viewTrainrunSectionDataObjects: TrainrunSectionViewObject[] = [];
     inputTrainrunSections.forEach((d: TrainrunSection) => {
-      viewTrainrunSectionDataObjects.push(new TrainrunSectionViewObject(editorView, d));
+      viewTrainrunSectionDataObjects.push(
+        new TrainrunSectionViewObject(editorView, d, selectedTrainrun, connectedTrainIds),
+      );
     });
     return viewTrainrunSectionDataObjects;
   }
@@ -1847,7 +1854,12 @@ export class TrainrunSectionsView {
     const group = this.trainrunSectionGroup
       .selectAll<SVGElement, TrainrunSectionViewObject>(StaticDomTags.EDGE_ROOT_CONTAINER_DOM_REF)
       .data(
-        this.createViewTrainrunSectionDataObjects(this.editorView, filteredTrainrunSections),
+        this.createViewTrainrunSectionDataObjects(
+          this.editorView,
+          filteredTrainrunSections,
+          selectedTrainrun,
+          connectedTrainIds,
+        ),
         (d: TrainrunSectionViewObject) => d.key,
       );
 
