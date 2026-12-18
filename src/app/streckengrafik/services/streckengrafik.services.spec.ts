@@ -33,6 +33,12 @@ import {TrackData} from "../model/trackData";
 import {PathNode} from "../model/pathNode";
 import {IsTrainrunSelectedService} from "../../services/data/is-trainrun-section.service";
 
+import {GeneralViewFunctions} from "../../view/util/generalViewFunctions";
+import {TrainrunBranchType} from "../model/enum/trainrun-branch-type-type";
+import {Direction, NetzgrafikDto} from "../../data-structures/business.data.structures";
+import {TrainrunItem} from "../model/trainrunItem";
+import {PathItem} from "../model/pathItem";
+
 describe("StreckengrafikServicesTests", () => {
   let dataService: DataService;
   let nodeService: NodeService;
@@ -517,5 +523,419 @@ describe("StreckengrafikServicesTests", () => {
     expect(clonedPS1.getPathSection().zommedXPath(2.1)).toBe(157.5);
     expect(clonedPS.getPathSection().zommedXPath(1.2)).toBe(0.02);
     expect(clonedPS1.getPathSection().zommedXPath(undefined)).toEqual(NaN);
+  });
+
+  function expectedVisits(start: Node, section: TrainrunSection, forward: boolean) {
+    const first = start.getExtremityTrainrunSection(section.getTrainrunId(), forward);
+    if (!first) return [];
+    return [start, ...Array.from(trainrunService.getIterator(start, first), (pair) => pair.node)];
+  }
+
+  function assertDirection(items: PathItem[], expected: Node[], context: string) {
+    expect(items.length)
+      .withContext(context + ": item count")
+      .toBe(expected.length * 2 - 1);
+    expect(items.filter((i) => i.isNode()).map((i) => i.getPathNode().nodeId))
+      .withContext(context + ": visits")
+      .toEqual(expected.map((n) => n.getId()));
+    items.forEach((item, index) => {
+      expect(item.isNode())
+        .withContext(context + ": alternation " + index)
+        .toBe(index % 2 === 0);
+      if (item.isSection()) {
+        const section = item.getPathSection();
+        expect(section.departurePathNode)
+          .withContext(context + ": departure " + index)
+          .toBe(items[index - 1]?.getPathNode());
+        expect(section.arrivalPathNode)
+          .withContext(context + ": arrival " + index)
+          .toBe(items[index + 1]?.getPathNode());
+      } else if (index > 0 && index < items.length - 1) {
+        const node = item.getPathNode();
+        expect(node.arrivalPathSection)
+          .withContext(context + ": inbound " + index)
+          .toBe(items[index - 1]?.getPathSection());
+        expect(node.departurePathSection)
+          .withContext(context + ": outbound " + index)
+          .toBe(items[index + 1]?.getPathSection());
+        const next = items[index + 1]?.getPathSection();
+        if (next) {
+          expect(node.departureTime)
+            .withContext(context + ": intermediate departure " + index)
+            .toBe(next.departureTime);
+        }
+      }
+    });
+  }
+
+  function verifyFixture(dto: NetzgrafikDto, requireRepeatedEndpoint: boolean) {
+    dataService.loadNetzgrafikDto(dto);
+    let controls = 0;
+    let repeatedEndpoints = 0;
+    for (const trainrun of trainrunService.getTrainruns()) {
+      const section = trainrunSectionService.getAllTrainrunSectionsForTrainrun(trainrun.getId())[0];
+      if (!section) continue;
+      const ends = trainrunService.getBothEndNodesFromTrainrunPart(section);
+      if (!ends.endNode1 || !ends.endNode2) continue;
+      const orientation = GeneralViewFunctions.getStartForwardAndBackwardNode(
+        ends.endNode1,
+        ends.endNode2,
+      );
+      const forward = expectedVisits(orientation.startForwardNode, section, true);
+      const backward = expectedVisits(orientation.startBackwardNode, section, false);
+      if (!forward.length || !backward.length) continue;
+      const repeated = (visits: Node[]) =>
+        visits
+          .slice(1, -1)
+          .some((n) => n.getId() === visits[0].getId() || n.getId() === visits.at(-1).getId());
+      const isRepeated = repeated(forward) || repeated(backward);
+      if (isRepeated) repeatedEndpoints++;
+      else controls++;
+      const label =
+        "trainrun " +
+        trainrun.getId() +
+        " nodes " +
+        forward.map((n) => n.getBetriebspunktName()).join("-");
+      const template = sg1LoadTrainrunItemService["loadTrainrunItem"](section, true).trainrunItem;
+      assertDirection(template.pathItems, forward, label + " template");
+      const complete = sg1LoadTrainrunItemService["loadTrainrunItem"](section, false).trainrunItem;
+      // The alignment pass may select the opposite orientation; match the actual first visit.
+      const actualForward = complete.pathItems.filter((i) => !i.backward);
+      const actualBackward = complete.pathItems.filter((i) => i.backward);
+      const swapped = actualForward[0]?.getPathNode()?.nodeId !== forward[0].getId();
+      assertDirection(actualForward, swapped ? backward : forward, label + " forward");
+      assertDirection(actualBackward, swapped ? forward : backward, label + " backward");
+    }
+    expect(controls + repeatedEndpoints).toBeGreaterThan(0);
+    if (requireRepeatedEndpoint) {
+      expect(repeatedEndpoints)
+        .withContext("fixture must contain a repeated terminal visit")
+        .toBeGreaterThan(0);
+    }
+  }
+
+  it("ordinary native fixture preserves traversal visits and references", () => {
+    verifyFixture(NetzgrafikUnitTesting.getUnitTestNetzgrafik(), false);
+  });
+
+  function makePath(ids: number[], sectionIds: number[]): TrainrunItem {
+    const items: PathItem[] = [];
+    let previous: PathNode;
+    ids.forEach((id, i) => {
+      const current = new PathNode(
+        i * 10,
+        i * 10,
+        id,
+        String(id),
+        String(id),
+        i,
+        new TrackData(1),
+        false,
+      );
+      if (previous) {
+        const section = new PathSection(
+          sectionIds[i - 1],
+          (i - 1) * 10,
+          i * 10,
+          0,
+          new TrackData(1),
+          false,
+        );
+        section.departurePathNode = previous;
+        section.arrivalPathNode = current;
+        previous.departurePathSection = section;
+        current.arrivalPathSection = section;
+        items.push(section);
+      }
+      items.push(current);
+      previous = current;
+    });
+    return new TrainrunItem(
+      1,
+      60,
+      0,
+      0,
+      (ids.length - 1) * 10,
+      "test",
+      "S",
+      "S",
+      items,
+      true,
+      Direction.ROUND_TRIP,
+    );
+  }
+
+  it("SG3 relates projected sections to the correct corridor occurrence with valid SG1 input", () => {
+    // A-B-C-A-D corridor; a separate A-B train uses the first occurrence of A.
+    const corridor = makePath([1, 2, 3, 1, 4], [11, 12, 13, 14]);
+    const projected = makePath([1, 2], [21]);
+    const selected = sg2TrainrunPathService["getSelectedTrainrun"](corridor);
+    const isolatedSg3 = new Sg3TrainrunsService(sg2TrainrunPathService, sg1LoadTrainrunItemService);
+    isolatedSg3["selectedTrainrun"] = selected;
+    isolatedSg3["trainrunItems"] = [projected];
+    isolatedSg3["render"]();
+    isolatedSg3.ngOnDestroy();
+    const trainrun = selected.trainruns[0];
+    const sections = trainrun.sgTrainrunItems
+      .filter((i) => i.isSection())
+      .map((i) => i.getTrainrunSection());
+    expect(sections.length).toBe(1);
+    const section = sections[0];
+    expect(section.departurePathNode?.index).withContext("A visit on A-B corridor section").toBe(0);
+    expect(section.arrivalPathNode?.index).withContext("B visit on A-B corridor section").toBe(2);
+    expect(
+      trainrun.sgTrainrunItems.filter((i) => i.isNode() && i.getTrainrunNode().nodeId === 1).length,
+    )
+      .withContext("legitimate second A projection is not removed")
+      .toBe(2);
+  });
+  it("SG3 keeps separate endpoints and reciprocal links for multiple segment projections", () => {
+    // Two A-B corridor segments, each with its own pair of position identities.
+    const corridor = makePath([1, 2, 3, 1, 2, 4], [11, 12, 13, 14, 15]);
+    const selected = sg2TrainrunPathService["getSelectedTrainrun"](corridor);
+    const isolatedSg3 = new Sg3TrainrunsService(sg2TrainrunPathService, sg1LoadTrainrunItemService);
+    isolatedSg3["selectedTrainrun"] = selected;
+    isolatedSg3["trainrunItems"] = [makePath([1, 2], [21])];
+    isolatedSg3["render"]();
+    isolatedSg3.ngOnDestroy();
+    const sections = selected.trainruns[0].sgTrainrunItems
+      .filter((i) => i.isSection())
+      .map((i) => i.getTrainrunSection());
+    expect(sections.map((s) => [s.departurePathNode?.index, s.arrivalPathNode?.index])).toEqual([
+      [0, 2],
+      [6, 8],
+    ]);
+    sections.forEach((s) => {
+      expect(s.departurePathNode?.departurePathSection)
+        .withContext("departure " + s.index)
+        .toBe(s);
+      expect(s.arrivalPathNode?.arrivalPathSection)
+        .withContext("arrival " + s.index)
+        .toBe(s);
+    });
+  });
+
+  it("SG3 preserves source visit identity when projection orientation is reversed", () => {
+    const corridor = makePath([1, 2, 3, 1, 4], [11, 12, 13, 14]);
+    const selected = sg2TrainrunPathService["getSelectedTrainrun"](corridor);
+    const isolatedSg3 = new Sg3TrainrunsService(sg2TrainrunPathService, sg1LoadTrainrunItemService);
+    isolatedSg3["selectedTrainrun"] = selected;
+    isolatedSg3["trainrunItems"] = [makePath([2, 1], [21])];
+    isolatedSg3["render"]();
+    isolatedSg3.ngOnDestroy();
+    const sections = selected.trainruns[0].sgTrainrunItems
+      .filter((i) => i.isSection())
+      .map((i) => i.getTrainrunSection());
+    expect(sections.map((s) => [s.departurePathNode?.index, s.arrivalPathNode?.index])).toEqual([
+      [2, 0],
+    ]);
+  });
+
+  function selectAndCapture(id: number): SgSelectedTrainrun {
+    let current: SgSelectedTrainrun;
+    const subscription = sg6TrackService
+      .getSgSelectedTrainrun()
+      .subscribe((value) => (current = value));
+    uiInteractionService.setEditorMode(EditorMode.StreckengrafikEditing);
+    trainrunService.setTrainrunAsSelected(id);
+    sg1LoadTrainrunItemService.setDataOnlyForTestPurpose();
+    subscription.unsubscribe();
+    expect(current)
+      .withContext("SG1–SG6 output for trainrun " + id)
+      .toBeDefined();
+    return current;
+  }
+
+  function routeDto(route: number[], direction: Direction): NetzgrafikDto {
+    const dto = NetzgrafikUnitTesting.getUnitTestNetzgrafik();
+    const protoSection = dto.trainrunSections[0];
+    const protoSourcePort = dto.nodes[0].ports[0];
+    const protoTargetPort = dto.nodes[1].ports[0];
+    const protoTransition = dto.nodes[1].transitions[0];
+    dto.trainruns = [{...dto.trainruns[0], direction}];
+    dto.trainrunSections = [];
+    dto.nodes.forEach((n) => {
+      n.ports = [];
+      n.transitions = [];
+      n.connections = [];
+    });
+    for (let i = 1; i < route.length; i++) {
+      const source = dto.nodes.find((n) => n.id === route[i - 1]);
+      const target = dto.nodes.find((n) => n.id === route[i]);
+      const id = i + 100;
+      const sourcePortId = i * 2;
+      const targetPortId = i * 2 + 1;
+      source.ports.push({
+        ...protoSourcePort,
+        id: sourcePortId,
+        trainrunSectionId: id,
+        positionIndex: source.ports.length,
+      });
+      target.ports.push({
+        ...protoTargetPort,
+        id: targetPortId,
+        trainrunSectionId: id,
+        positionIndex: target.ports.length,
+      });
+      const section = structuredClone(protoSection);
+      Object.assign(section, {
+        id,
+        sourceNodeId: source.id,
+        targetNodeId: target.id,
+        sourcePortId,
+        targetPortId,
+      });
+      section.sourceDeparture.consecutiveTime = (i - 1) * 10;
+      section.sourceDeparture.time = (i - 1) * 10;
+      section.targetArrival.consecutiveTime = i * 10;
+      section.targetArrival.time = i * 10;
+      section.targetDeparture.consecutiveTime = 60 - i * 10;
+      section.targetDeparture.time = 60 - i * 10;
+      section.sourceArrival.consecutiveTime = 60 - (i - 1) * 10;
+      section.sourceArrival.time = (60 - (i - 1) * 10) % 60;
+      dto.trainrunSections.push(section);
+      if (i > 1) {
+        source.transitions.push({
+          ...protoTransition,
+          id: i,
+          port1Id: (i - 1) * 2 + 1,
+          port2Id: sourcePortId,
+          isNonStopTransit: false,
+        });
+      }
+    }
+    return dto;
+  }
+
+  function verifyRoute(route: number[], direction: Direction, repeated: boolean) {
+    verifyFixture(routeDto(route, direction), repeated);
+    const sections = trainrunSectionService.getAllTrainrunSectionsForTrainrun(0);
+    expect(sections.length)
+      .withContext("all constructed sections accepted by native loader")
+      .toBe(route.length - 1);
+    const ends = trainrunService.getBothEndNodesFromTrainrunPart(sections[0]);
+    const orientation = GeneralViewFunctions.getStartForwardAndBackwardNode(
+      ends.endNode1,
+      ends.endNode2,
+    );
+    const visitIds = expectedVisits(orientation.startForwardNode, sections[0], true).map((n) =>
+      n.getId(),
+    );
+    expect([JSON.stringify(route), JSON.stringify([...route].reverse())])
+      .withContext("actual model route agrees with scenario")
+      .toContain(JSON.stringify(visitIds));
+  }
+
+  it("native DTO traversal: ordinary three nodes", () => {
+    verifyRoute([0, 1, 2], Direction.ROUND_TRIP, false);
+  });
+
+  it("native DTO traversal: single section", () => {
+    verifyRoute([0, 1], Direction.ROUND_TRIP, false);
+  });
+
+  it("native DTO traversal: repeated start", () => {
+    verifyRoute([0, 1, 2, 0, 3], Direction.ROUND_TRIP, true);
+  });
+
+  it("native DTO traversal: repeated terminal", () => {
+    verifyRoute([0, 1, 2, 3, 1], Direction.ROUND_TRIP, true);
+  });
+
+  it("native DTO traversal: repeated intermediate", () => {
+    verifyRoute([0, 1, 2, 1, 3], Direction.ROUND_TRIP, false);
+  });
+
+  it("native DTO traversal: circular", () => {
+    verifyRoute([0, 1, 2, 0], Direction.ROUND_TRIP, false);
+  });
+
+  it("native DTO traversal: one-way repeated start", () => {
+    verifyRoute([0, 1, 2, 0, 3], Direction.ONE_WAY, true);
+  });
+
+  it("partial cancellation retains both disconnected trainrun parts", () => {
+    dataService.loadNetzgrafikDto(NetzgrafikUnitTesting.getUnitTestNetzgrafik());
+    trainrunSectionService.deleteTrainrunSection(4);
+    sg1LoadTrainrunItemService.trainruns = trainrunService.getTrainruns();
+    const templateSection = trainrunSectionService.getTrainrunSectionFromId(0);
+    const template = sg1LoadTrainrunItemService["loadTrainrunItem"](
+      templateSection,
+      true,
+    ).trainrunItem;
+    const parts = sg1LoadTrainrunItemService
+      .loadTrainrunItems(template)
+      .filter((item) => item.trainrunId === 2);
+    const ids = parts.map((part) =>
+      part.pathItems
+        .filter((i) => i.isSection() && !i.backward)
+        .map((i) => i.getPathSection().trainrunSectionId),
+    );
+    expect(parts.length).toBe(2);
+    expect(ids.flat().sort((a, b) => a - b)).toEqual([3, 5]);
+    expect(ids.every((part) => part.length === 1)).toBeTrue();
+  });
+
+  function verifyRepeatedTerminalExpansion(reversed: boolean) {
+    const route = [0, 1, 2, 3, 4, 2];
+    const dto = routeDto(route, Direction.ROUND_TRIP);
+    // The graphical timetable picks its orientation from endpoint positions.
+    const start = dto.nodes.find((n) => n.id === route[0]);
+    const end = dto.nodes.find((n) => n.id === route[route.length - 1]);
+    start.positionX = reversed ? 800 : 100;
+    end.positionX = reversed ? 100 : 800;
+    start.positionY = end.positionY = 200;
+    dataService.loadNetzgrafikDto(dto);
+    const selected = selectAndCapture(0);
+    const expected = reversed ? [...route].reverse() : route;
+    expect(selected.paths.map((p) => p.isNode())).toEqual(
+      Array.from({length: expected.length * 2 - 1}, (_, index) => index % 2 === 0),
+    );
+    expect(selected.paths.filter((p) => p.isNode()).map((p) => p.getPathNode().nodeId)).toEqual(
+      expected,
+    );
+    const visits = selected.paths
+      .filter((p) => p.isNode() && p.getPathNode().nodeId === end.id)
+      .map((p) => p.getPathNode());
+    expect(visits.length).toBe(2);
+    expect(visits[0].index).not.toBe(visits[1].index);
+    let expanded: SgSelectedTrainrun;
+    const subscription = sg6TrackService
+      .getSgSelectedTrainrun()
+      .subscribe((value) => (expanded = value));
+    sg4ToggleTrackOccupierService.toggleTrackOccupier(end.id);
+    subscription.unsubscribe();
+    const expandedVisits = expanded.paths
+      .filter((p) => p.isNode() && p.getPathNode().nodeId === end.id)
+      .map((p) => p.getPathNode());
+    expect(expandedVisits.length).toBe(2);
+    expect(expandedVisits.every((p) => p.trackOccupier)).toBeTrue();
+    expect(expandedVisits[0].trackData.track).toBe(expandedVisits[1].trackData.track);
+    expanded.trainruns
+      .flatMap((tr) => tr.sgTrainrunItems)
+      .filter(
+        (i) =>
+          i.isSection() &&
+          i.getTrainrunSection().trainrunBranchType === TrainrunBranchType.Trainrun,
+      )
+      .forEach((i) => {
+        const section = i.getTrainrunSection();
+        const anchors = [
+          section.pathSection.departurePathNode,
+          section.pathSection.arrivalPathNode,
+        ];
+        expect(section.departurePathNode?.nodeId).toBe(section.departureNodeId);
+        expect(section.arrivalPathNode?.nodeId).toBe(section.arrivalNodeId);
+        expect(anchors).toContain(section.departurePathNode?.sgPathNode);
+        expect(anchors).toContain(section.arrivalPathNode?.sgPathNode);
+      });
+  }
+
+  it("preserves both repeated terminal visits and track expansion, forward corridor", () => {
+    verifyRepeatedTerminalExpansion(false);
+  });
+
+  it("preserves both repeated terminal visits and track expansion, reversed corridor", () => {
+    verifyRepeatedTerminalExpansion(true);
   });
 });
